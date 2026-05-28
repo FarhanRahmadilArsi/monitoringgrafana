@@ -1,0 +1,9 @@
+apiVersion: 1
+
+datasources:
+  - name: Snapshot API
+    uid: snapshot-api
+    type: marcusolsson-json-datasource
+    access: proxy
+    editable: false
+    url: http://snapshotter:8090

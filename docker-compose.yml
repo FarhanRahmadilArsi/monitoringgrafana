@@ -1,0 +1,117 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  snapshotter:
+    build:
+      context: ./services/snapshotter
+    container_name: snapshotter
+    restart: unless-stopped
+    environment:
+      CAMERA_IDS: lobby,warehouse,parking
+      SNAPSHOT_INTERVAL_SECONDS: "0.5"
+      HTTP_PORT: "8090"
+      VIDEO_ROOT: /workspace
+      PHOTO_FILES_LOBBY: ""
+      PHOTO_FILES_WAREHOUSE: ""
+      PHOTO_FILES_PARKING: ""
+      PHOTO_URLS_LOBBY: ""
+      PHOTO_URLS_WAREHOUSE: ""
+      PHOTO_URLS_PARKING: ""
+      # Ganti ketiga link ini dengan subfolder Google Drive yang sesuai:
+      # Lobby -> Business Media Lobby
+      # Warehouse -> Business Media Warehouse
+      # Parking -> Business Media Parking
+      PHOTO_FOLDER_URL_LOBBY: "https://drive.google.com/drive/folders/1hm7KDqV09Af-IPsh9Kd6H-kApwtNLU9e?usp=drive_link"
+      PHOTO_FOLDER_URL_WAREHOUSE: "https://drive.google.com/drive/folders/110fzkv9fDUgdgTaR28XNzjFgOPrY4nRJ?usp=drive_link"
+      PHOTO_FOLDER_URL_PARKING: "https://drive.google.com/drive/folders/14hdvzaIx_EbN80vZbeezQIPAB53dBett?usp=drive_link"
+      # Fallback sementara selama subfolder spesifik belum diisi.
+      PHOTO_FOLDER_URL_DEFAULT: "https://drive.google.com/drive/folders/1QXi2qJuiH-SbLfjGMJ27LXkLusCXQHPu?usp=drive_link"
+      PHOTO_FOLDER_REFRESH_SECONDS: "30"
+      RTSP_URL_LOBBY: ""
+      RTSP_URL_WAREHOUSE: ""
+      RTSP_URL_PARKING: ""
+    ports:
+      - "8090:8090"
+    volumes:
+      - cctv_snapshots:/data/snapshots
+      - ./:/workspace:ro
+
+  dummy-api:
+    build:
+      context: ./services/dummy-api
+    container_name: dummy-api
+    restart: unless-stopped
+    environment:
+      CAMERA_IDS: lobby,warehouse,parking
+      ALERT_PROBABILITY: "0.35"
+    ports:
+      - "8080:8080"
+
+  cctv-ai:
+    build:
+      context: ./services/cctv-ai
+    container_name: cctv-ai
+    restart: unless-stopped
+    depends_on:
+      - dummy-api
+      - mosquitto
+    environment:
+      API_BASE_URL: http://dummy-api:8080
+      POLL_INTERVAL_SECONDS: "3"
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_TOPIC_PREFIX: cctv/events
+    volumes:
+      - cctv_logs:/var/log/cctv-ai
+
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: loki
+    restart: unless-stopped
+    command: -config.file=/etc/loki/config.yml
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/config.yml:/etc/loki/config.yml:ro
+
+  promtail:
+    image: grafana/promtail:3.0.0
+    container_name: promtail
+    restart: unless-stopped
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+      - cctv-ai
+    volumes:
+      - ./promtail/config.yml:/etc/promtail/config.yml:ro
+      - cctv_logs:/var/log/cctv-ai:ro
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: grafana
+    restart: unless-stopped
+    depends_on:
+      - loki
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_INSTALL_PLUGINS: grafana-mqtt-datasource,volkovlabs-image-panel,marcusolsson-json-datasource
+      GF_PANELS_DISABLE_SANITIZE_HTML: "true"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  cctv_logs:
+  cctv_snapshots:
